@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Misi Digital: Jelajah Dunia Informasi</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Bagian 1: Logika Firebase dan Konfigurasi Awal (JavaScript) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables for Firebase (provided by Canvas environment)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let app, db, auth;
+        let userId = 'loading...';
+
+        window.firebaseApp = null;
+        window.db = null;
+        window.auth = null;
+        window.userId = 'loading...';
+        window.isAuthReady = false;
+
+        if (firebaseConfig) {
+            try {
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Set Firestore log level for debugging
+                setLogLevel('Debug');
+
+                window.firebaseApp = app;
+                window.db = db;
+                window.auth = auth;
+
+                // Handle authentication
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        console.log("Firebase: User signed in with UID:", userId);
+                    } else {
+                        // Attempt silent sign-in if initial token is available
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken)
+                                .then(cred => {
+                                    userId = cred.user.uid;
+                                    console.log("Firebase: Signed in with custom token. UID:", userId);
+                                })
+                                .catch(error => {
+                                    console.error("Firebase: Custom token sign-in failed, signing in anonymously.", error);
+                                    signInAnonymously(auth);
+                                });
+                        } else {
+                            // If no token, sign in anonymously
+                            await signInAnonymously(auth);
+                        }
+                    }
+                    window.userId = userId;
+                    window.isAuthReady = true;
+                    // Update UI after auth is ready
+                    if (window.initGame) {
+                        window.initGame();
+                    }
+                });
+            } catch (e) {
+                console.error("Firebase Initialization Error:", e);
+                // Fallback to anonymous sign-in if init fails
+                window.isAuthReady = true;
+                if (window.initGame) {
+                    window.initGame();
+                }
+            }
+        } else {
+            console.warn("Firebase config not available. Running game without persistent storage.");
+            window.isAuthReady = true;
+            if (window.initGame) {
+                window.initGame();
+            }
+        }
+    </script>
+    
+    <!-- Bagian 2: Styling (CSS) -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+            color: #c9d1d9; /* Light grey text */
+        }
+        .neon-text {
+            color: #00ffff; /* Cyan neon */
+            text-shadow: 0 0 5px #00ffff, 0 0 10px #00ffff, 0 0 20px #00ffff;
+        }
+        .neon-border {
+            border: 2px solid #00ffff;
+            box-shadow: 0 0 8px #00ffff;
+        }
+        .neon-button {
+            background-color: #00ffff;
+            color: #0d1117;
+            font-weight: 700;
+            transition: all 0.2s;
+        }
+        .neon-button:hover {
+            box-shadow: 0 0 15px #00ffff, 0 0 30px #00ffff;
+            transform: translateY(-2px);
+        }
+        .badge {
+            background: linear-gradient(45deg, #00ffff, #00c3ff);
+            color: #0d1117;
+            text-shadow: none;
+            box-shadow: 0 0 5px #00ffff;
+        }
+        /* Custom scrollbar for terminal look */
+        .terminal-scroll::-webkit-scrollbar {
+            width: 8px;
+        }
+        .terminal-scroll::-webkit-scrollbar-thumb {
+            background-color: #00ffff;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Bagian 3: Struktur HTML -->
+    <div id="app" class="min-h-screen p-4 md:p-8 flex items-center justify-center">
+        <div id="game-container" class="w-full max-w-4xl p-6 md:p-10 rounded-xl neon-border bg-gray-900/80 terminal-scroll" style="height: 85vh; overflow-y: auto;">
+            <!-- User ID Display -->
+            <div class="absolute top-2 right-2 text-xs text-gray-400">
+                <span id="user-id-display">Agent ID: Loading...</span>
+            </div>
+
+            <!-- Game Content Will Be Rendered Here -->
+            <div id="game-content">
+                <h1 class="text-3xl md:text-5xl font-extrabold neon-text mb-6 text-center">Loading...</h1>
+                <p class="text-center text-lg mt-10">Memuat konfigurasi agen digital...</p>
+            </div>
+
+            <!-- Badge Area (Fixed Position) -->
+            <div id="badge-area" class="mt-6 flex flex-wrap justify-center gap-2">
+                <!-- Badges will be injected here -->
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Bagian 4: Logika Game Utama (JavaScript) -->
+    <script>
+        // Game state
+        const GAME_STATE = {
+            currentSlide: 1,
+            badges: [],
+            totalLevels: 5,
+            levelTitles: {
+                1: "Pencari Andal", // MISI 1
+                2: "Pembuat Akun Hebat", // MISI 2
+                3: "Pengirim Andal", // MISI 3
+                4: "Etika Digital", // MISI 4
+                5: "Pahlawan Informasi" // MISI 5
+            },
+            levelCompleted: { 1: false, 2: false, 3: false, 4: false, 5: false }
+        };
+
+        const appElement = document.getElementById('app');
+        const gameContainer = document.getElementById('game-container');
+        const contentElement = document.getElementById('game-content');
+        const badgeArea = document.getElementById('badge-area');
+        const userIdDisplay = document.getElementById('user-id-display');
+
+        // Data untuk Misi 1 (tanpa ikon pada opsi jawaban, sesuai permintaan)
+        const quiz1Data = [
+            { q: 1, text: 'Kamu ingin mencari informasi tentang proses fotosintesis. Kata kunci yang paling tepat adalah:', choices: ['A. Bagaimana cara tumbuhan hidup?', 'B. Proses fotosintesis pada tumbuhan', 'C. Daun hijau dan sinar matahari'], correct: 'B' },
+            { q: 2, text: 'Bagaimana cara kerja Google Search?', choices: ['A. Mengandalkan manusia untuk membaca semua situs', 'B. Menggunakan robot (crawler) dan algoritma untuk menemukan data', 'C. Menyimpan semua informasi di komputer pengguna'], correct: 'B' },
+            { q: 3, text: 'Untuk mencari definisi suatu istilah secara spesifik, kamu sebaiknya menggunakan tanda:', choices: ['A. Koma (,) untuk memisahkan', 'B. Tanda bintang (*) untuk wildcard', 'C. Tanda kutip ("...") untuk frase persis'], correct: 'C' },
+            { q: 4, text: 'Apa yang disebut sebagai jejak digital (Digital Footprint)?', choices: ['A. Data yang kamu tinggalkan saat beraktivitas online', 'B. Tanda kaki di pasir', 'C. File yang diunduh dari internet'], correct: 'A' },
+            { q: 5, text: 'Apa fungsi utama dari browser (misalnya Chrome atau Firefox)?', choices: ['A. Menyimpan file secara offline', 'B. Alat untuk mengakses dan menjelajah halaman web', 'C. Menulis program komputer'], correct: 'B' },
+            { q: 6, text: 'Jika kamu melihat informasi yang mencurigakan (hoax), langkah pertama yang harus dilakukan adalah:', choices: ['A. Langsung bagikan ke semua teman', 'B. Mengirimkannya ke guru', 'C. Mengecek sumbernya dan membandingkan dengan sumber terpercaya'], correct: 'C' },
+            { q: 7, text: 'Menggunakan operator `site:` dalam pencarian Google berfungsi untuk:', choices: ['A. Mengubah bahasa situs', 'B. Membuat situs baru', 'C. Mencari informasi hanya di situs web tertentu'], correct: 'C' },
+            { q: 8, text: 'Apa yang terjadi pada informasi yang kamu hapus dari media sosial?', choices: ['A. Hilang total dan tidak bisa diakses lagi', 'B. Mungkin masih tersimpan di server perusahaan atau diarsipkan', 'C. Otomatis terkirim ke semua kontak'], correct: 'B' },
+            { q: 9, text: 'Jika ingin mencari gambar tertentu, fitur mesin pencari yang dapat digunakan adalah:', choices: ['A. Google Translate', 'B. Google Lens atau Search by Image', 'C. Google Maps'], correct: 'B' },
+            { q: 10, text: 'Manakah yang termasuk sumber informasi yang paling terpercaya?', choices: ['A. Grup WhatsApp', 'B. Akun media sosial anonim', 'C. Situs resmi pemerintah atau lembaga pendidikan'], correct: 'C' },
+        ];
+        
+        let quiz1Answers = {}; 
+        let quiz1Corrects = {};
+        quiz1Data.forEach(item => { quiz1Corrects['q' + item.q] = item.correct; });
+
+        // Data untuk Misi 5 (10 pilihan, 5 benar, 5 salah - Sesuai permintaan)
+        const quiz5Data = [
+            { id: 1, text: 'Mengunggah (upload) file dari komputer ke cloud.', isCorrect: true, icon: '⬆️' },
+            { id: 2, text: 'Membagikan folder atau file ke orang lain dengan berbagai tingkat izin (view/edit).', isCorrect: true, icon: '🧑‍🤝‍🧑' },
+            { id: 3, text: 'Membuat dokumen baru (misalnya Google Docs, Sheets) langsung di dalam Drive.', isCorrect: true, icon: '📝' },
+            { id: 4, text: 'Mengakses file yang sama dari HP, tablet, atau komputer mana pun (Sinkronisasi).', isCorrect: true, icon: '🔄' },
+            { id: 5, text: 'Melihat riwayat revisi (versi) dari sebuah file dokumen.', isCorrect: true, icon: '🕰️' },
+            // Incorrect features (5)
+            { id: 6, text: 'Menghapus semua file di hard drive komputer secara otomatis.', isCorrect: false, icon: '❌' },
+            { id: 7, text: 'Mengirim email ke 1000 orang sekaligus dalam sekali klik.', isCorrect: false, icon: '📧' },
+            { id: 8, text: 'Mengetikkan kode program untuk membuat game 3D.', isCorrect: false, icon: '🎮' },
+            { id: 9, text: 'Melakukan panggilan video dan konferensi dengan banyak peserta.', isCorrect: false, icon: '📞' },
+            { id: 10, text: 'Mencari lokasi rumah atau alamat di peta global.', isCorrect: false, icon: '🗺️' },
+        ];
+        let quiz5Selected = []; 
+
+
+        // --- Core Functions ---
+
+        /**
+         * Renders the current slide based on GAME_STATE.currentSlide.
+         */
+        function renderSlide() {
+            // Check if auth is ready before rendering content that relies on userId
+            if (!window.isAuthReady) {
+                contentElement.innerHTML = `
+                    <h1 class="text-3xl md:text-5xl font-extrabold neon-text mb-6 text-center">Memuat...</h1>
+                    <p class="text-center text-lg mt-10">Mempersiapkan koneksi Agen Digital...</p>
+                `;
+                return;
+            }
+
+            // Shorten the displayed user ID for UI purposes
+            const displayUserId = window.userId.substring(0, 8) + '...';
+            userIdDisplay.textContent = `Agent ID: ${displayUserId}`;
+
+            // Total slides = 5 Misi + Intro (1) + Conclusion (1) = 7 slides
+            const slideMap = {
+                1: renderSlide1,
+                2: renderSlide2, // Misi 1 Quiz
+                3: renderSlide3, // Misi 2 Quiz
+                4: renderSlide4, // Misi 3 Quiz
+                5: renderSlide5, // Misi 4 Quiz (True/False)
+                6: renderSlide6, // Misi 5 Quiz (10 choices)
+                7: renderSlide7  // Conclusion
+            };
+            
+            const renderer = slideMap[GAME_STATE.currentSlide];
+            if (renderer) {
+                contentElement.innerHTML = renderer();
+            } else {
+                contentElement.innerHTML = `<div>Error: Slide ${GAME_STATE.currentSlide} tidak ditemukan.</div>`;
+            }
+
+            // Custom setup for specific slides after content is rendered
+            
+            // Re-render the Misi 5 buttons after content is set to apply styles based on quiz5Selected
+            if (GAME_STATE.currentSlide === 6) {
+                // Ensure buttons reflect current selection state
+                quiz5Data.forEach(item => {
+                    const btnEl = document.getElementById(`drive-btn-${item.id}`);
+                    if (btnEl) {
+                        const isSelected = quiz5Selected.includes(item.id);
+                        if (isSelected) {
+                            btnEl.classList.add('neon-border', 'bg-blue-800');
+                            btnEl.classList.remove('bg-gray-700', 'hover:bg-gray-600', 'border-gray-600');
+                        } else {
+                            btnEl.classList.remove('neon-border', 'bg-blue-800');
+                            btnEl.classList.add('bg-gray-700', 'hover:bg-gray-600', 'border-gray-600');
+                        }
+                    }
+                });
+            }
+
+
+            renderBadges();
+            // Scroll to top of the content area for new slide
+            gameContainer.scrollTop = 0;
+        }
+
+        /**
+         * Moves to the next slide.
+         */
+        function nextSlide() {
+            if (GAME_STATE.currentSlide < GAME_STATE.totalLevels + 2) {
+                GAME_STATE.currentSlide++;
+                renderSlide();
+            }
+        }
+
+        /**
+         * Awards a badge and updates state.
+         * @param {number} level - The Misi number (1-5).
+         */
+        function awardBadge(level) {
+            const badgeName = GAME_STATE.levelTitles[level];
+            if (!GAME_STATE.badges.includes(badgeName)) {
+                GAME_STATE.badges.push(badgeName);
+                GAME_STATE.levelCompleted[level] = true;
+                // Display success message using a simple custom modal/box
+                showFeedback(`🏅 SELAMAT! Kamu mendapatkan Badge "${badgeName}"!`, 'success');
+            }
+        }
+
+        /**
+         * Renders the earned badges.
+         */
+        function renderBadges() {
+            badgeArea.innerHTML = GAME_STATE.badges.map(badge => `
+                <span class="badge px-3 py-1 text-sm rounded-full font-semibold flex items-center shadow-lg">
+                    ${badge}
+                </span>
+            `).join('');
+        }
+
+        /**
+         * Simple function to display feedback messages instead of alert().
+         * @param {string} message - The message to display.
+         * @param {string} type - 'success' or 'error'.
+         */
+        function showFeedback(message, type) {
+            const bgColor = type === 'success' ? 'bg-green-600' : 'bg-red-600';
+            const feedbackEl = document.createElement('div');
+            feedbackEl.className = `fixed top-4 left-1/2 transform -translate-x-1/2 p-4 rounded-lg shadow-2xl z-50 transition-all duration-300 ${bgColor} text-white font-bold`;
+            feedbackEl.textContent = message;
+            document.body.appendChild(feedbackEl);
+
+            // Automatically remove after a few seconds
+            setTimeout(() => {
+                feedbackEl.classList.add('opacity-0');
+                feedbackEl.addEventListener('transitionend', () => feedbackEl.remove());
+            }, 3000);
+        }
+
+        // --- Slide Content Renderers ---
+
+        function renderSlide1() {
+            return `
+                <h1 class="text-4xl md:text-6xl font-extrabold neon-text mb-8 text-center">
+                    🌐 Misi Digital: Jelajah Dunia Informasi
+                </h1>
+                <p class="text-lg md:text-xl leading-relaxed mt-4">
+                    Selamat datang, **Agen Digital**!
+                </p>
+                <p class="text-base md:text-lg leading-relaxed mt-4">
+                    Dunia maya sedang kacau. Banyak informasi salah, data hilang, dan email tidak sampai.
+                    Profesor Netra membutuhkan bantuanmu untuk mengembalikan keteraturan dunia digital!
+                </p>
+                <div class="mt-8 p-4 bg-gray-800 rounded-lg neon-border">
+                    <h2 class="text-xl font-bold neon-text mb-3">Tugas Misi (5 Misi):</h2>
+                    <ul class="list-disc list-inside space-y-1 ml-4 text-base">
+                        <li>1️⃣ Mencari informasi dengan kata kunci yang tepat</li>
+                        <li>2️⃣ Membuat akun email</li>
+                        <li>3️⃣ Mengirim email dengan benar</li>
+                        <li>4️⃣ Menerapkan etika digital</li>
+                        <li>5️⃣ Menggunakan Google Drive untuk berbagi file</li>
+                    </ul>
+                </div>
+                <p class="text-xl mt-8 text-center">
+                    Siap memulai petualangan digitalmu?
+                </p>
+                <div class="mt-10 text-center">
+                    <button onclick="nextSlide()" class="neon-button px-8 py-3 rounded-lg text-xl shadow-lg">
+                        Mulai Misi Sekarang
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- Misi 1: Mesin Pencari Misterius (MCQ 10 Soal) ---
+
+        function checkQuiz1() {
+            const totalQuestions = quiz1Data.length;
+            let answeredCount = Object.keys(quiz1Answers).length;
+            let correctCount = 0;
+            const allAnswered = answeredCount === totalQuestions;
+
+            if (!allAnswered) {
+                showFeedback(`Harap jawab semua ${totalQuestions} pertanyaan sebelum melanjutkan!`, 'error');
+                return;
+            }
+
+            for (let i = 1; i <= totalQuestions; i++) {
+                const qId = 'q' + i;
+                if (quiz1Answers[qId] === quiz1Corrects[qId]) {
+                    correctCount++;
+                }
+            }
+
+            if (correctCount === totalQuestions) {
+                awardBadge(1);
+                setTimeout(() => nextSlide(), 1500);
+            } else {
+                showFeedback(`❌ Kamu benar ${correctCount}/${totalQuestions}. Coba lagi! Baca kembali instruksi pencarian efektif.`, 'error');
+                
+                // Optional: Provide specific feedback visually on the slide (by re-rendering)
+                renderSlide(); 
+            }
+        }
+
+        window.handleQuiz1Selection = function(questionId, value) { // Added window prefix for global access
+            quiz1Answers[questionId] = value;
+            // Force re-render of the current slide to show selection state
+            renderSlide(); 
+        }
+
+        function renderQuiz1Question(data) {
+            // Note: Ikon telah dihapus dari opsi jawaban di sini.
+            return `
+                <!-- Question ${data.q} -->
+                <div class="p-4 rounded-lg bg-gray-700/50">
+                    <p class="text-lg font-semibold mb-3">${data.q}️⃣ ${data.text}</p>
+                    <div class="space-y-1">
+                        ${data.choices.map((text, index) => {
+                            const choice = ['A', 'B', 'C'][index];
+                            const qId = 'q' + data.q;
+                            return `
+                                <button onclick="handleQuiz1Selection('${qId}', '${choice}')" 
+                                    class="w-full text-left p-3 my-1 rounded-lg border-2 transition-all 
+                                    ${quiz1Answers[qId] === choice ? 'neon-border bg-gray-600 text-white' : 'border-gray-600 hover:border-blue-500'}">
+                                    ${text}
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+
+        function renderSlide2() {
+            return `
+                <h2 class="text-3xl font-bold neon-text mb-6">🔍 MISI 1: Pencari Andal (10 Soal)</h2>
+                <div class="p-4 bg-gray-800 rounded-lg mb-6">
+                    <p class="text-yellow-400 font-bold">Profesor Netra:</p>
+                    <p>“Agen, data penting hilang dari internet! Untuk menemukannya, kamu harus tahu cara kerja mesin pencarian Google, menggunakan kata kunci, dan membedakan sumber.”</p>
+                    <p class="mt-3">Tantanganmu: Jawab semua 10 pertanyaan tentang literasi pencarian informasi.</p>
+                </div>
+
+                <div class="space-y-6">
+                    ${quiz1Data.map(renderQuiz1Question).join('')}
+                </div>
+
+                <div class="mt-8 text-center">
+                    <button onclick="checkQuiz1()" class="neon-button px-8 py-3 rounded-lg text-lg">
+                        Kirim Jawaban
+                    </button>
+                </div>
+            `;
+        }
+
+
+        // --- Misi 2: Sang Penulis Email (Sequential Click) ---
+        let currentSequence = [];
+        const correctSequence = ['1', '2', '3', '4', '5'];
+        const stepsData = {
+            '1': 'Buka situs Gmail.com',
+            '2': 'Klik “Buat Akun”',
+            '3': 'Isi data diri (nama, username, sandi)',
+            '4': 'Verifikasi nomor HP',
+            '5': 'Akun siap digunakan'
+        };
+
+        window.resetSequence = function() { // Added window prefix
+            currentSequence = [];
+            // This element must exist in the DOM when this function is called.
+            const displayEl = document.getElementById('sequence-display');
+            if (displayEl) {
+                displayEl.textContent = 'Urutanmu: (Kosong)';
+            }
+            // Re-enable buttons if they exist
+            document.querySelectorAll('.step-button').forEach(btn => {
+                btn.disabled = false;
+                btn.classList.remove('bg-blue-800');
+                btn.classList.add('bg-gray-700', 'hover:bg-gray-600');
+            });
+        }
+
+        window.handleSequenceClick = function(stepId) { // Added window prefix
+            if (currentSequence.includes(stepId)) {
+                showFeedback("Langkah ini sudah kamu pilih. Urutan direset.", 'error');
+                resetSequence();
+                return;
+            }
+
+            currentSequence.push(stepId);
+            const btnEl = document.getElementById('step-btn-' + stepId);
+            if (btnEl) {
+                 btnEl.disabled = true;
+                 btnEl.classList.remove('bg-gray-700', 'hover:bg-gray-600');
+                 btnEl.classList.add('bg-blue-800');
+            }
+            
+
+            const currentDisplay = currentSequence.map(id => stepsData[id]).join(' → ');
+            document.getElementById('sequence-display').textContent = `Urutanmu: ${currentDisplay}`;
+
+            // Check if sequence is complete
+            if (currentSequence.length === correctSequence.length) {
+                if (currentSequence.join('') === correctSequence.join('')) {
+                    awardBadge(2);
+                    setTimeout(() => nextSlide(), 1500);
+                } else {
+                    showFeedback("❌ Urutanmu kurang tepat. Coba lagi!", 'error');
+                    setTimeout(resetSequence, 1000);
+                }
+            }
+        }
+
+        function renderSlide3() {
+            // Shuffle the steps data for a new challenge each time
+            const shuffledKeys = Object.keys(stepsData).sort(() => Math.random() - 0.5);
+
+            return `
+                <h2 class="text-3xl font-bold neon-text mb-6">📧 MISI 2: Pembuat Akun Hebat</h2>
+                <div class="p-4 bg-gray-800 rounded-lg mb-6">
+                    <p class="text-yellow-400 font-bold">Narasi:</p>
+                    <p>Ari ingin mengirim pesan ke gurunya, tapi ia belum punya akun email. Bantu Ari menyusun **langkah-langkah membuat akun Gmail yang benar**!</p>
+                </div>
+
+                <p class="text-lg font-semibold mb-4">Klik langkah-langkah di bawah ini sesuai urutan yang benar:</p>
+
+                <div id="steps-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    ${shuffledKeys.map(key => `
+                        <button id="step-btn-${key}" onclick="handleSequenceClick('${key}')" class="step-button p-4 rounded-lg bg-gray-700 hover:bg-gray-600 transition-colors border-2 border-gray-600 text-left">
+                            ${stepsData[key]}
+                        </button>
+                    `).join('')}
+                </div>
+                
+                <div class="mt-6 p-4 bg-gray-900 rounded-lg neon-border">
+                    <p class="font-bold neon-text">Status Urutan:</p>
+                    <p id="sequence-display" class="text-sm mt-1">Urutanmu: (Kosong)</p>
+                </div>
+
+                <div class="mt-8 text-center">
+                    <button onclick="resetSequence()" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-6 rounded-lg transition-colors">
+                        Reset Urutan
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- Misi 3: Kirim Pesan Rahasia (Form Simulation) ---
+        window.checkEmailSimulation = function() { // Added window prefix
+            const to = document.getElementById('email-to').value.trim();
+            const subject = document.getElementById('email-subject').value.trim();
+            const body = document.getElementById('email-body').value.trim();
+            const attachment = document.getElementById('email-attachment').value.trim();
+            const userName = document.getElementById('user-name').value.trim();
+
+            if (!to || !subject || !body || !attachment || !userName) {
+                showFeedback("Pastikan emailmu lengkap dan nama agen terisi, Agen!", 'error');
+                return;
+            }
+
+            const isToCorrect = to === 'netra.prof@gmail.com';
+            const isSubjectCorrect = subject.toLowerCase().trim() === 'laporan misi digital';
+            const isAttachmentCorrect = attachment.toLowerCase().trim() === 'laporan.pdf';
+            const isBodyFormal = body.toLowerCase().includes('halo prof. netra') && 
+                                 body.toLowerCase().includes('terima kasih') && 
+                                 body.toLowerCase().includes('salam,');
+
+            if (isToCorrect && isSubjectCorrect && isAttachmentCorrect && isBodyFormal) {
+                awardBadge(3);
+                setTimeout(() => nextSlide(), 1500);
+            } else {
+                let msg = "❌ Format email kurang tepat. Cek kembali: ";
+                if (!isToCorrect) msg += "Alamat 'To' salah (netra.prof@gmail.com). ";
+                if (!isSubjectCorrect) msg += "Subject harus 'Laporan Misi Digital'. ";
+                if (!isAttachmentCorrect) msg += "Lampiran harus 'laporan.pdf'. ";
+                if (!isBodyFormal) msg += "Isi pesan harus formal (salam pembuka/penutup, nama). ";
+                showFeedback(msg, 'error');
+            }
+        }
+
+        function renderSlide4() {
+            return `
+                <h2 class="text-3xl font-bold neon-text mb-6">💌 MISI 3: Pengirim Andal</h2>
+                <div class="p-4 bg-gray-800 rounded-lg mb-6">
+                    <p class="text-yellow-400 font-bold">Instruksi Misi:</p>
+                    <ol class="list-decimal list-inside ml-4 space-y-1 text-base">
+                        <li>**Kepada (To):** netra.prof@gmail.com (Sudah terisi)</li>
+                        <li>**Subjek:** Tulis subjek formal: **Laporan Misi Digital** (Harus persis sama)</li>
+                        <li>**Lampiran:** Gunakan nama file simulasi: **laporan.pdf** (Sudah terisi)</li>
+                        <li>**Isi Pesan:** Tulis pesan **formal** yang mengandung sapaan pembuka ("Halo Prof. Netra"), tujuan, dan salam penutup ("Salam,").</li>
+                    </ol>
+                </div>
+
+                <div class="bg-gray-700 p-6 rounded-xl space-y-4">
+                    <h3 class="text-xl font-bold neon-text">Kotak Email Simulasi:</h3>
+                    
+                    <div>
+                        <label for="email-to" class="block text-sm font-medium text-gray-300">Kepada (To):</label>
+                        <input type="text" id="email-to" value="netra.prof@gmail.com" readonly class="w-full mt-1 p-2 rounded bg-gray-600 border border-gray-500 cursor-not-allowed">
+                    </div>
+
+                    <div>
+                        <label for="email-subject" class="block text-sm font-medium text-gray-300">Subjek (Subject):</label>
+                        <input type="text" id="email-subject" class="w-full mt-1 p-2 rounded bg-gray-600 border border-gray-500 placeholder-gray-400" placeholder="Laporan Misi Digital">
+                    </div>
+
+                    <div>
+                        <label for="email-body" class="block text-sm font-medium text-gray-300">Isi Pesan (Body):</label>
+                        <textarea id="email-body" rows="6" class="w-full mt-1 p-2 rounded bg-gray-600 border border-gray-500 placeholder-gray-400" 
+                            placeholder="Contoh: Halo Prof. Netra, bersama ini saya kirim laporan riset. Terima kasih. Salam, [Nama Kamu]"></textarea>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label for="email-attachment" class="block text-sm font-medium text-gray-300">Lampiran (Attachment):</label>
+                            <input type="text" id="email-attachment" value="laporan.pdf" readonly class="w-full mt-1 p-2 rounded bg-gray-600 border border-gray-500 cursor-not-allowed">
+                        </div>
+                        <div>
+                            <label for="user-name" class="block text-sm font-medium text-gray-300">Nama Agen (Nama Kamu):</label>
+                            <input type="text" id="user-name" class="w-full mt-1 p-2 rounded bg-gray-600 border border-gray-500 placeholder-gray-400" placeholder="[Nama Kamu]">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-8 text-center">
+                    <button onclick="checkEmailSimulation()" class="neon-button px-8 py-3 rounded-lg text-lg">
+                        Kirim Email
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- Misi 4: Etika di Dunia Maya (True/False) ---
+        const quiz4Data = [
+            { q: 1, text: 'Mengirim email ke guru dengan kata sapaan "Yo, Bro!" adalah etika yang baik.', correct: 'F' },
+            { q: 2, text: 'Tidak masalah mengutip informasi dari internet tanpa mencantumkan sumber (plagiat).', correct: 'F' },
+            { q: 3, text: 'Selalu gunakan bahasa sopan dan sapaan formal saat berkomunikasi dengan orang yang lebih tua/guru.', correct: 'T' },
+            { q: 4, text: 'Meneruskan semua pesan berantai yang kamu terima di grup adalah hal yang wajib dilakukan.', correct: 'F' },
+            { q: 5, text: 'Kamu boleh memposting foto teman tanpa meminta izin mereka terlebih dahulu, asalkan fotonya bagus.', correct: 'F' },
+            { q: 6, text: 'Menulis dengan HURUF KAPITAL SEMUA menunjukkan kamu bersemangat dan ramah.', correct: 'F' },
+            { q: 7, text: 'Selalu verifikasi ulang fakta (cek sumber, bandingkan) sebelum membagikan informasi.', correct: 'T' },
+            { q: 8, text: 'Cyberbullying (menggertak di dunia maya) sama bahayanya dengan bullying di dunia nyata.', correct: 'T' },
+            { q: 9, text: 'Menjaga kerahasiaan kata sandi (password) adalah kunci keamanan digital.', correct: 'T' },
+            { q: 10, text: 'Saat berinteraksi di forum publik, bersikaplah seolah kamu sedang berhadapan langsung dengan orang tersebut.', correct: 'T' },
+        ];
+        let quiz4Answers = {};
+        const quiz4Corrects = {};
+        quiz4Data.forEach(item => { quiz4Corrects['q' + item.q] = item.correct; });
+
+        window.handleQuiz4Selection = function(questionId, value) { // Added window prefix
+            quiz4Answers[questionId] = value;
+            renderSlide(); 
+        }
+
+        function checkQuiz4() {
+            const totalQuestions = quiz4Data.length;
+            let answeredCount = Object.keys(quiz4Answers).length;
+            let correctCount = 0;
+            const allAnswered = answeredCount === totalQuestions;
+
+            if (!allAnswered) {
+                showFeedback(`Harap jawab semua ${totalQuestions} pertanyaan sebelum melanjutkan!`, 'error');
+                return;
+            }
+
+            for (let i = 1; i <= totalQuestions; i++) {
+                const qId = 'q' + i;
+                if (quiz4Answers[qId] === quiz4Corrects[qId]) {
+                    correctCount++;
+                }
+            }
+
+            if (correctCount === totalQuestions) {
+                awardBadge(4);
+                setTimeout(() => nextSlide(), 1500);
+            } else {
+                showFeedback(`❌ Kamu benar ${correctCount}/${totalQuestions}. Periksa kembali etika berinteraksi di dunia maya.`, 'error');
+                renderSlide(); 
+            }
+        }
+
+        function renderQuiz4Question(data) {
+            const qId = 'q' + data.q;
+            return `
+                <!-- Question ${data.q} -->
+                <div class="p-4 rounded-lg bg-gray-700/50">
+                    <p class="text-lg font-semibold mb-3">${data.q}️⃣ ${data.text}</p>
+                    <div class="flex space-x-4 justify-center">
+                        <button onclick="handleQuiz4Selection('${qId}', 'T')" 
+                            class="w-full md:w-1/3 p-3 rounded-lg border-2 transition-all font-bold 
+                            ${quiz4Answers[qId] === 'T' ? 'neon-border bg-green-800 text-white' : 'border-gray-600 hover:bg-green-700/50'}">
+                            ✅ BENAR (True)
+                        </button>
+                        <button onclick="handleQuiz4Selection('${qId}', 'F')" 
+                            class="w-full md:w-1/3 p-3 rounded-lg border-2 transition-all font-bold 
+                            ${quiz4Answers[qId] === 'F' ? 'neon-border bg-red-800 text-white' : 'border-gray-600 hover:bg-red-700/50'}">
+                            ❌ SALAH (False)
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        function renderSlide5() {
+            return `
+                <h2 class="text-3xl font-bold neon-text mb-6">🛡️ MISI 4: Etika Digital (True/False 10 Soal)</h2>
+                <div class="p-4 bg-gray-800 rounded-lg mb-6">
+                    <p class="text-yellow-400 font-bold">Narasi:</p>
+                    <p>Agen, dunia digital membutuhkan keramahan dan etika. Putuskan apakah pernyataan di bawah ini mencerminkan etika digital yang **Benar (True)** atau **Salah (False)**.</p>
+                </div>
+
+                <div class="space-y-6">
+                    ${quiz4Data.map(renderQuiz4Question).join('')}
+                </div>
+
+                <div class="mt-8 text-center">
+                    <button onclick="checkQuiz4()" class="neon-button px-8 py-3 rounded-lg text-lg">
+                        Kirim Jawaban Etika
+                    </button>
+                </div>
+            `;
+        }
+
+
+        // --- Misi 5: Pahlawan Informasi (Multi-Select) ---
+
+        window.handleQuiz5Selection = function(id) { // Added window prefix
+            const index = quiz5Selected.indexOf(id);
+            if (index > -1) {
+                // Deselect
+                quiz5Selected.splice(index, 1);
+            } else {
+                // Select
+                quiz5Selected.push(id);
+            }
+            renderSlide(); // Re-render to update button styles
+        }
+
+        window.checkQuiz5 = function() { // Added window prefix
+            const correctIds = quiz5Data.filter(item => item.isCorrect).map(item => item.id);
+            
+            // Check if exactly 5 items were selected
+            if (quiz5Selected.length !== 5) {
+                showFeedback(`❌ Kamu harus memilih tepat 5 fitur. Kamu baru memilih ${quiz5Selected.length}.`, 'error');
+                return;
+            }
+
+            // Check if all selected items are correct and no correct item was missed
+            const isPerfect = quiz5Selected.every(id => correctIds.includes(id)) && 
+                              correctIds.every(id => quiz5Selected.includes(id));
+
+            if (isPerfect) {
+                awardBadge(5);
+                setTimeout(() => nextSlide(), 1500);
+            } else {
+                showFeedback("❌ Pilihanmu kurang tepat. Pastikan kamu memilih semua 5 fitur Google Drive yang BENAR.", 'error');
+            }
+        }
+
+        function renderSlide6() {
+            // Shuffle the 10 data points
+            const shuffledQuiz5Data = quiz5Data.sort(() => Math.random() - 0.5);
+
+            return `
+                <h2 class="text-3xl font-bold neon-text mb-6">💾 MISI 5: Pahlawan Informasi</h2>
+                <div class="p-4 bg-gray-800 rounded-lg mb-6">
+                    <p class="text-yellow-400 font-bold">Profesor Netra:</p>
+                    <p>“Untuk menyelesaikan misi, kita perlu menyimpan dan berbagi dokumen penting secara aman. Pilih **tepat 5 (lima)** fungsi utama dari Google Drive atau Cloud Storage!”</p>
+                </div>
+
+                <p class="text-lg font-semibold mb-4">Klik 5 fitur yang BENAR:</p>
+
+                <div id="drive-options-container" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    ${shuffledQuiz5Data.map(item => {
+                        const isSelected = quiz5Selected.includes(item.id);
+                        return `
+                            <button id="drive-btn-${item.id}" 
+                                onclick="handleQuiz5Selection(${item.id})" 
+                                class="p-4 rounded-lg transition-all border-2 text-left text-base 
+                                ${isSelected ? 'neon-border bg-blue-800' : 'bg-gray-700 hover:bg-gray-600 border-gray-600'}">
+                                ${item.icon} ${item.text}
+                            </button>
+                        `;
+                    }).join('')}
+                </div>
+                
+                <div class="mt-8 text-center">
+                    <button onclick="checkQuiz5()" class="neon-button px-8 py-3 rounded-lg text-lg">
+                        Selesaikan Misi
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- Slide 7: Conclusion ---
+        function renderSlide7() {
+            const totalBadges = GAME_STATE.badges.length;
+            const allComplete = totalBadges === GAME_STATE.totalLevels;
+
+            let finalMessage = allComplete
+                ? `<p class="text-3xl font-extrabold text-green-400">Selamat! Misi Selesai Total!</p>
+                   <p class="mt-4 text-xl">Kamu telah membuktikan dirimu sebagai **Agen Digital Elite** dan mengembalikan keteraturan di dunia maya!</p>
+                   <p class="mt-4">Dengan menguasai etika, pencarian, dan manajemen file, kamu adalah pahlawan informasi sejati.</p>`
+                : `<p class="text-3xl font-extrabold text-yellow-400">Misi Belum Sepenuhnya Selesai</p>
+                   <p class="mt-4 text-xl">Kamu berhasil menyelesaikan ${totalBadges} dari ${GAME_STATE.totalLevels} misi. Jangan menyerah, ulangi misi yang gagal dan raih semua badge!</p>`;
+
+            return `
+                <h2 class="text-4xl md:text-6xl font-extrabold neon-text mb-8 text-center">
+                    🏆 Laporan Misi Akhir 🏆
+                </h2>
+                
+                <div class="p-6 md:p-8 bg-gray-800 rounded-xl shadow-2xl text-center">
+                    ${finalMessage}
+                </div>
+
+                <div class="mt-10 p-4 bg-gray-700 rounded-lg">
+                    <h3 class="text-xl font-bold neon-text mb-3 text-center">Semua Badge yang Diraih:</h3>
+                    <div class="flex flex-wrap justify-center gap-3 mt-4">
+                        ${GAME_STATE.badges.map(badge => `
+                            <span class="badge px-4 py-2 text-lg rounded-full font-bold shadow-lg">
+                                ${badge}
+                            </span>
+                        `).join('') || '<p class="text-lg text-gray-400">Belum ada badge yang diraih.</p>'}
+                    </div>
+                </div>
+
+                <div class="mt-10 text-center">
+                    <button onclick="GAME_STATE.currentSlide = 1; renderSlide()" class="neon-button px-8 py-3 rounded-lg text-lg">
+                        Mulai Ulang Misi
+                    </button>
+                </div>
+            `;
+        }
+
+
+        // --- Initialization ---
+
+        window.initGame = function() {
+            // Expose global functions needed by the HTML
+            window.nextSlide = nextSlide;
+            window.checkQuiz1 = checkQuiz1;
+            window.checkQuiz4 = checkQuiz4;
+            window.checkQuiz5 = checkQuiz5;
+
+            // Start rendering the game content
+            renderSlide(); 
+        }
+
+        // Call initGame if the script loads after auth is ready, or wait for the module script
+        if (window.isAuthReady) {
+             window.initGame();
+        }
+
+    </script>
+</body>
+</html>
